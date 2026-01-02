@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>手势圣诞树</title>
+    <style>
+        * { margin: 0; padding: 0; }
+        body { overflow: hidden; }
+        /* 摄像头背景 */
+        #video { 
+            position: fixed; top: 0; left: 0; 
+            width: 100%; height: 100%; object-fit: cover; 
+            z-index: -1; 
+        }
+        /* 启动按钮 */
+        #startBtn {
+            position: fixed; top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            padding: 12px 24px; font-size: 18px;
+            background: #fff; border: none; border-radius: 8px;
+            cursor: pointer; z-index: 10;
+        }
+    </style>
+    <!-- 引入Three.js（3D渲染） -->
+    <script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.158.0/examples/js/loaders/FontLoader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.158.0/examples/js/geometries/TextGeometry.js"></script>
+    <!-- 引入TensorFlow.js（手势识别） -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.14.0/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/hand-pose-detection@2.1.0/dist/hand-pose-detection.min.js"></script>
+</head>
+<body>
+    <button id="startBtn">点击开启（需允许摄像头）</button>
+    <video id="video" autoplay playsinline muted></video>
+
+    <script>
+        let scene, camera, renderer;
+        let christmasTree; // 圣诞树组
+        let textMesh; // XXX文本
+        let handDetector; // 手势检测器
+        let lastPalmPos = null; // 上一帧手掌位置
+
+        // 初始化3D场景
+        function init3D() {
+            scene = new THREE.Scene();
+            // 手机端相机
+            camera = new THREE.PerspectiveCamera(70, window.innerWidth/window.innerHeight, 0.1, 200);
+            camera.position.z = 60;
+
+            // 渲染器（透明背景）
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+
+            // 创建圣诞树
+            createTree();
+            // 监听屏幕旋转/缩放
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth/window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+        }
+
+        // 创建圣诞树（卡片+粒子）
+        function createTree() {
+            christmasTree = new THREE.Group();
+            scene.add(christmasTree);
+
+            // 加载字体（用于XXX文本）
+            const fontLoader = new THREE.FontLoader();
+            fontLoader.load(
+                'https://cdn.jsdelivr.net/npm/three@0.158.0/examples/fonts/helvetiker_bold.typeface.json',
+                (font) => {
+                    // 金色发光文本
+                    const textGeo = new THREE.TextGeometry('XXX', {
+                        font: font, size: 10, height: 1, curveSegments: 8
+                    });
+                    textGeo.center();
+                    const textMat = new THREE.MeshStandardMaterial({
+                        color: 0xffd700, // 金色
+                        emissive: 0xffd700, // 发光色
+                        emissiveIntensity: 1.5 // 发光强度
+                    });
+                    textMesh = new THREE.Mesh(textGeo, textMat);
+                    textMesh.position.z = 30;
+                    textMesh.visible = false; // 初始隐藏
+                    scene.add(textMesh);
+                }
+            );
+
+            // 圣诞树元素：卡片+粒子
+            const colors = [0xffa500, 0xffff00, 0xff0000, 0x00ff00];
+            const layers = 12; // 圣诞树层数
+            for (let i=0; i<layers; i++) {
+                const count = 8 + i*4; // 每层元素数量
+                const radius = 4 + i*3; // 每层半径
+                for (let j=0; j<count; j++) {
+                    // 卡片（平面）
+                    const angle = (j/count)*Math.PI*2;
+                    const x = Math.cos(angle)*radius;
+                    const y = -i*3;
+                    const z = Math.sin(angle)*radius;
+                    const card = new THREE.Mesh(
+                        new THREE.PlaneGeometry(2.5, 3.5),
+                        new THREE.MeshBasicMaterial({ color: colors[Math.floor(Math.random()*colors.length)] })
+                    );
+                    card.position.set(x, y, z);
+                    card.lookAt(new THREE.Vector3(0, y, 0));
+                    christmasTree.add(card);
+
+                    // 粒子（小球）
+                    const dot = new THREE.Mesh(
+                        new THREE.SphereGeometry(0.4),
+                        new THREE.MeshBasicMaterial({ color: 0xffff00 })
+                    );
+                    dot.position.set(
+                        x + (Math.random()-0.5)*1,
+                        y + (Math.random()-0.5)*1,
+                        z + (Math.random()-0.5)*1
+                    );
+                    christmasTree.add(dot);
+                }
+            }
+
+            // 树顶星星
+            const star = new THREE.Mesh(
+                new THREE.SphereGeometry(1.8),
+                new THREE.MeshBasicMaterial({ color: 0xffff00 })
+            );
+            star.position.y = 3;
+            christmasTree.add(star);
+        }
+
+        // 初始化摄像头
+        async function initCamera() {
+            const video = document.getElementById('video');
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: 'user' } // 前置摄像头
+                });
+                video.srcObject = stream;
+            } catch (e) {
+                alert('无法获取摄像头：' + e.message);
+            }
+        }
+
+        // 初始化手势检测
+        async function initHandDetect() {
+            const model = handPoseDetection.SupportedModels.MediaPipeHands;
+            handDetector = await handPoseDetection.createDetector(model, {
+                runtime: 'tfjs', modelType: 'lite', maxHands: 1 // 轻量模型
+            });
+            detectHand();
+        }
+
+        // 实时检测手势
+        async function detectHand() {
+            const video = document.getElementById('video');
+            if (video.readyState < 2) {
+                requestAnimationFrame(detectHand);
+                return;
+            }
+
+            const hands = await handDetector.estimateHands(video, { flipHorizontal: true });
+            if (hands.length > 0) {
+                const landmarks = hands[0].landmarks;
+                const palm = landmarks[9]; // 手掌中心关键点
+
+                // 1. 挥手控制旋转：手掌位移 → 圣诞树旋转
+                if (lastPalmPos) {
+                    const deltaX = palm.x - lastPalmPos.x;
+                    const deltaY = palm.y - lastPalmPos.y;
+                    christmasTree.rotation.y += deltaX * 0.08;
+                    christmasTree.rotation.x += deltaY * 0.08;
+                }
+                lastPalmPos = palm;
+
+                // 2. 握拳显示文本：判断手指是否弯曲
+                const tips = [4,8,12,16,20]; // 指尖关键点
+                const bases = [0,5,9,13,17]; // 指根关键点
+                let fist = 0;
+                tips.forEach((t, i) => {
+                    if (landmarks[t].y > landmarks[bases[i]].y + 0.06) fist++;
+                });
+                if (textMesh) textMesh.visible = (fist >= 4);
+            } else {
+                lastPalmPos = null;
+            }
+
+            requestAnimationFrame(detectHand);
+        }
+
+        // 动画循环
+        function animate() {
+            requestAnimationFrame(animate);
+            renderer.render(scene, camera);
+        }
+
+        // 启动逻辑
+        document.getElementById('startBtn').addEventListener('click', async () => {
+            document.getElementById('startBtn').style.display = 'none';
+            init3D();
+            await initCamera();
+            await initHandDetect();
+            animate();
+        });
+    </script>
+</body>
+</html>
